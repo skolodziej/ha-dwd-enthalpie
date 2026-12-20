@@ -95,6 +95,14 @@ class EnthalpieMapImage(ImageEntity):
         self.async_write_ha_state()
 
     @property
+    def available(self) -> bool:
+        """Unavailable off-season and until this map was fetched once."""
+        return (
+            not self._coordinator.off_season
+            and self._coordinator.map_images[self._index] is not None
+        )
+
+    @property
     def image_last_updated(self) -> datetime | None:
         """Coordinator's last successful fetch time — used as image cache-buster."""
         return self._coordinator.last_fetch

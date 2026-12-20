@@ -62,7 +62,8 @@
           "mild_heat_stress": "milder Hitzestress",
           "moderate_heat_stress": "mäßiger Hitzestress",
           "severe_heat_stress": "starker Hitzestress",
-          "extreme_heat_stress": "extremer Hitzestress"
+          "extreme_heat_stress": "extremer Hitzestress",
+          "off_season": "keine Saison"
         }
       }
     }

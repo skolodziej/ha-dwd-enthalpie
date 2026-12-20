@@ -14,7 +14,13 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_STATIONS, DOMAIN, classify
+from .const import (
+    CLASS_OFF_SEASON,
+    CONF_STATIONS,
+    DOMAIN,
+    HEAT_STRESS_OPTIONS,
+    classify,
+)
 from .coordinator import DwdEnthalpieCoordinator
 
 ATTRIBUTION = "Daten: Deutscher Wetterdienst (DWD), wettergefahren.de"
@@ -70,7 +76,18 @@ class _BaseStationSensor(CoordinatorEntity[DwdEnthalpieCoordinator], SensorEntit
 
     @property
     def available(self) -> bool:
-        return super().available and self._station_data is not None
+        # Off-season the station is legitimately absent from the page; stay
+        # available so the class sensor can report "off_season".
+        return super().available and (
+            self.coordinator.off_season or self._station_data is not None
+        )
+
+    def _base_attributes(self) -> dict[str, Any]:
+        return {
+            "station": self._station,
+            "bundesland": self._state_name,
+            "season_active": not self.coordinator.off_season,
+        }
 
 
 class EnthalpieValueSensor(_BaseStationSensor):
@@ -99,26 +116,19 @@ class EnthalpieValueSensor(_BaseStationSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._station_data
-        attrs: dict[str, Any] = {"station": self._station, "bundesland": self._state_name}
-        if d:
-            attrs["forecast"] = d["forecast"]
+        attrs = self._base_attributes()
+        attrs["forecast"] = d["forecast"] if d else []
         if self.coordinator.last_fetch is not None:
             attrs["last_fetch"] = self.coordinator.last_fetch.isoformat()
         return attrs
 
 
 class EnthalpieClassSensor(_BaseStationSensor):
-    """Text classification: kein/mild/mäßig/stark/extrem Hitzestress."""
+    """Text classification: kein/mild/mäßig/stark/extrem Hitzestress, or off-season."""
 
     _attr_translation_key = "heat_stress_class"
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [
-        "no_heat_stress",
-        "mild_heat_stress",
-        "moderate_heat_stress",
-        "severe_heat_stress",
-        "extreme_heat_stress",
-    ]
+    _attr_options = HEAT_STRESS_OPTIONS
 
     def __init__(
         self,
@@ -132,6 +142,8 @@ class EnthalpieClassSensor(_BaseStationSensor):
 
     @property
     def native_value(self) -> str | None:
+        if self.coordinator.off_season:
+            return CLASS_OFF_SEASON
         d = self._station_data
         if not d or d["today"] is None:
             return None
@@ -139,6 +151,8 @@ class EnthalpieClassSensor(_BaseStationSensor):
 
     @property
     def icon(self) -> str:
+        if self.coordinator.off_season:
+            return "mdi:snowflake"
         d = self._station_data
         v = d["today"] if d else None
         if v is None:
@@ -154,10 +168,9 @@ class EnthalpieClassSensor(_BaseStationSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._station_data
-        attrs: dict[str, Any] = {"station": self._station, "bundesland": self._state_name}
-        if d and d["forecast"]:
-            attrs["forecast_classes"] = [
-                {"date": f["date"], "class": classify(f["value"]), "value": f["value"]}
-                for f in d["forecast"]
-            ]
+        attrs = self._base_attributes()
+        attrs["forecast_classes"] = [
+            {"date": f["date"], "class": classify(f["value"]), "value": f["value"]}
+            for f in (d["forecast"] if d else [])
+        ]
         return attrs

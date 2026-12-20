@@ -24,6 +24,11 @@ MAP_FILENAMES: tuple[str, ...] = (
 # Hourly is polite and gives reasonable freshness if the DWD updates twice.
 UPDATE_INTERVAL_MINUTES = 60
 
+# Outside the season (roughly autumn to spring) the DWD page has no station
+# tables, only this notice, and the map PNGs return 404. Poll less often then.
+OFF_SEASON_MARKER = "keine saison"
+OFF_SEASON_UPDATE_INTERVAL_HOURS = 6
+
 # Config entry data key
 CONF_STATIONS = "stations"
 
@@ -34,7 +39,17 @@ CLASS_MILD = "mild_heat_stress"
 CLASS_MODERATE = "moderate_heat_stress"
 CLASS_STRONG = "severe_heat_stress"
 CLASS_EXTREME = "extreme_heat_stress"
+CLASS_OFF_SEASON = "off_season"
 CLASS_UNKNOWN = "unknown"
+
+HEAT_STRESS_OPTIONS: list[str] = [
+    CLASS_NONE,
+    CLASS_MILD,
+    CLASS_MODERATE,
+    CLASS_STRONG,
+    CLASS_EXTREME,
+    CLASS_OFF_SEASON,
+]
 
 
 def classify(value: float | int | None) -> str:

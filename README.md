@@ -21,6 +21,9 @@ leitet der DWD eine Hitzestress-Klasse ab — relevant vor allem für die Geflü
 | 67 – < 72         | starker Hitzestress     |
 | ≥ 72              | extremer Hitzestress    |
 
+Außerhalb der Saison (etwa Herbst bis Frühjahr) veröffentlicht der DWD keine Werte —
+siehe [Wintermodus](#wintermodus).
+
 ## Funktionsumfang
 
 ### Stationssensoren (pro konfigurierter Station)
@@ -38,19 +41,39 @@ leitet der DWD eine Hitzestress-Klasse ab — relevant vor allem für die Geflü
 
   | Entity | Zeitraum |
   |---|---|
-  | `image.dwd_enthalpie_map_today` | heute |
-  | `image.dwd_enthalpie_map_day1` | morgen |
-  | `image.dwd_enthalpie_map_day2` | übermorgen |
-  | `image.dwd_enthalpie_map_day3` | 3. Folgetag |
-  | `image.dwd_enthalpie_map_day4` | 4. Folgetag |
+  | `image.dwd_enthalpie_karten_heute` | heute |
+  | `image.dwd_enthalpie_karten_morgen` | morgen |
+  | `image.dwd_enthalpie_karten_ubermorgen` | übermorgen |
+  | `image.dwd_enthalpie_karten_3_folgetag` | 3. Folgetag |
+  | `image.dwd_enthalpie_karten_4_folgetag` | 4. Folgetag |
 
-- 🎬 **Kamera-Entity `camera.dwd_enthalpie_vorhersage_animation`** — zeigt die 5 Karten als animierten Loop (~0,75 s pro Karte) im Live-View einer Camera-Karte
+- 🎬 **Kamera-Entity `camera.dwd_enthalpie_karten_vorhersage_animation`** — zeigt die 5 Karten als animierten Loop (~0,75 s pro Karte) im Live-View einer Camera-Karte
 
 ### Allgemein
 
 - 🌐 **Mehrsprachig** — Deutsch und Englisch
 - 🔁 **Ein HTTP-Request für alle Stationen** — schont den DWD-Server
 - 🔄 **Optionen-Flow** — Stationen nachträglich hinzufügen / entfernen
+- ❄️ **Wintermodus** — erkennt automatisch, wenn der DWD außerhalb der Saison keine Werte veröffentlicht
+
+### Wintermodus
+
+Der Enthalpie-Index ist ein Saisonprodukt. Außerhalb der Saison zeigt die DWD-Seite nur
+„Dieses Produkt hat zur Zeit keine Saison!" und die Karten existieren nicht. Die Integration
+erkennt das automatisch und schaltet in den Wintermodus:
+
+| | Saison | Wintermodus |
+|---|---|---|
+| Hitzestress-Sensor | Klasse (z. B. `moderate_heat_stress`) | `off_season` („keine Saison", ❄️-Icon) |
+| Enthalpie-Sensor | Wert in kJ/kg | `unknown` |
+| Attribut `season_active` | `true` | `false` |
+| Attribute `forecast` / `forecast_classes` | 5 Tage | leere Liste |
+| Karten & Kamera | verfügbar | nicht verfügbar |
+| Abruf DWD-Seite | stündlich | alle 6 Stunden |
+| Abruf Karten | stündlich | pausiert (keine 404-Meldungen im Log) |
+
+Sobald der DWD wieder Werte liefert, schaltet die Integration beim nächsten Abruf
+automatisch zurück. Für Automationen eignet sich `season_active` als Bedingung.
 
 ## Installation
 
@@ -119,7 +142,7 @@ cards:
 ```yaml
 type: picture-glance
 title: Enthalpie-Vorhersage
-camera_image: camera.dwd_enthalpie_vorhersage_animation
+camera_image: camera.dwd_enthalpie_karten_vorhersage_animation
 entities: []
 ```
 

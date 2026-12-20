@@ -19,7 +19,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, MAP_FILENAMES
+from .const import DOMAIN
 from .coordinator import DwdEnthalpieCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,8 +85,10 @@ class EnthalpieAnimationCamera(Camera):
 
     @property
     def available(self) -> bool:
-        """Available once at least one map has been fetched."""
-        return any(b is not None for b in self._coordinator.map_images)
+        """Available in season once at least one map has been fetched."""
+        return not self._coordinator.off_season and any(
+            b is not None for b in self._coordinator.map_images
+        )
 
     @property
     def frame_interval(self) -> float:
@@ -98,6 +100,8 @@ class EnthalpieAnimationCamera(Camera):
         max_width: int | None = None,
         max_height: int | None = None,
     ) -> bytes | None:
-        """Return the current frame based on wall-clock time."""
-        frame_idx = int(time.monotonic() / FRAME_DURATION) % len(MAP_FILENAMES)
-        return self._coordinator.map_images[frame_idx]
+        """Return the current frame based on a shared clock, skipping missing maps."""
+        frames = [b for b in self._coordinator.map_images if b is not None]
+        if not frames:
+            return None
+        return frames[int(time.monotonic() / FRAME_DURATION) % len(frames)]

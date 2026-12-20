@@ -10,10 +10,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, MAP_BASE_URL, MAP_FILENAMES, SOURCE_URL, UPDATE_INTERVAL_MINUTES
+from .const import (
+    DOMAIN,
+    MAP_BASE_URL,
+    MAP_FILENAMES,
+    OFF_SEASON_MARKER,
+    OFF_SEASON_UPDATE_INTERVAL_HOURS,
+    SOURCE_URL,
+    UPDATE_INTERVAL_MINUTES,
+)
 from .parser import StationForecast, parse_page
 
 _LOGGER = logging.getLogger(__name__)
+
+_IN_SEASON_INTERVAL = timedelta(minutes=UPDATE_INTERVAL_MINUTES)
+_OFF_SEASON_INTERVAL = timedelta(hours=OFF_SEASON_UPDATE_INTERVAL_HOURS)
 
 
 class DwdEnthalpieCoordinator(DataUpdateCoordinator[dict[str, StationForecast]]):
@@ -24,9 +35,11 @@ class DwdEnthalpieCoordinator(DataUpdateCoordinator[dict[str, StationForecast]])
             hass,
             _LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(minutes=UPDATE_INTERVAL_MINUTES),
+            update_interval=_IN_SEASON_INTERVAL,
         )
         self.last_fetch: datetime | None = None
+        # True while the DWD publishes no enthalpy data (winter mode).
+        self.off_season: bool = False
         # Cached PNG bytes for the 5 Germany-wide forecast maps (index = day offset).
         # None until first successful fetch; stale bytes kept on subsequent failures.
         self.map_images: list[bytes | None] = [None] * len(MAP_FILENAMES)
@@ -34,24 +47,45 @@ class DwdEnthalpieCoordinator(DataUpdateCoordinator[dict[str, StationForecast]])
     async def _async_update_data(self) -> dict[str, StationForecast]:
         session = async_get_clientsession(self.hass)
 
-        # Fetch station HTML and all 5 map images in parallel.
-        html_task = asyncio.create_task(self._fetch_html(session))
-        maps_task = asyncio.create_task(self._fetch_maps(session))
-
         try:
-            html = await html_task
-        except aiohttp.ClientError as err:
-            maps_task.cancel()
+            html = await self._fetch_html(session)
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise UpdateFailed(f"Error fetching DWD page: {err}") from err
-
-        # Map fetch failures are non-critical — log warnings inside _fetch_maps.
-        await maps_task
 
         # Parsing is CPU-bound (~50 KB page). Run it in the executor to keep
         # the event loop responsive even on small devices.
         result = await self.hass.async_add_executor_job(parse_page, html)
+
+        has_marker = OFF_SEASON_MARKER in html.lower()
+        self._set_off_season(has_marker or not result, has_marker)
+
+        # The map PNGs only exist during the season; outside it they 404.
+        if not self.off_season:
+            await self._fetch_maps(session)
+
         self.last_fetch = datetime.now(timezone.utc)
         return result
+
+    def _set_off_season(self, off_season: bool, has_marker: bool) -> None:
+        """Switch winter mode on/off, logging only on transitions."""
+        if off_season and not self.off_season:
+            if has_marker:
+                _LOGGER.info(
+                    "DWD publishes no enthalpy data outside the season — winter mode "
+                    "on (checking every %d h, maps paused)",
+                    OFF_SEASON_UPDATE_INTERVAL_HOURS,
+                )
+            else:
+                _LOGGER.warning(
+                    "DWD enthalpy page contained no station data and no off-season "
+                    "notice — the page layout may have changed. Treating as off-season"
+                )
+            self.map_images = [None] * len(MAP_FILENAMES)
+            self.update_interval = _OFF_SEASON_INTERVAL
+        elif not off_season and self.off_season:
+            _LOGGER.info("DWD enthalpy season started — winter mode off")
+            self.update_interval = _IN_SEASON_INTERVAL
+        self.off_season = off_season
 
     async def _fetch_html(self, session: aiohttp.ClientSession) -> str:
         async with session.get(
@@ -71,7 +105,7 @@ class DwdEnthalpieCoordinator(DataUpdateCoordinator[dict[str, StationForecast]])
                 ) as resp:
                     resp.raise_for_status()
                     self.map_images[index] = await resp.read()
-            except aiohttp.ClientError as err:
+            except (aiohttp.ClientError, TimeoutError) as err:
                 _LOGGER.warning("Failed to fetch DWD map %s: %s", filename, err)
 
         await asyncio.gather(*[
